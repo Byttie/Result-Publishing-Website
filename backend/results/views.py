@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 REQUIRED_COLUMNS = {"student_id", "student_name", "subject", "marks", "grade"}
 
+def quality_gate_demo():
+    # Deliberate bug for the Quality Gate demo: infinite recursion
+    return quality_gate_demo()
+
 
 def cache_key(student_id):
     return f"result:{student_id}"
