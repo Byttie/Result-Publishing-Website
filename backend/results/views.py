@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 
 REQUIRED_COLUMNS = {"student_id", "student_name", "subject", "marks", "grade"}
 
-DB_PASSWORD = "SuperSecret123"  # deliberate issue for Quality Gate demo
-
 
 def cache_key(student_id):
     return f"result:{student_id}"
