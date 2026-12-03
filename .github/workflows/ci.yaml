@@ -38,14 +38,6 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-  manifests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # The real .env files are not in git; empty ones are enough to build.
-      - run: touch k8s/backend.env k8s/postgres.env
-      - run: kubectl kustomize k8s > /dev/null
-
   # Code quality scan on SonarQube Cloud (settings in sonar-project.properties).
   # Fails if the Quality Gate fails, which blocks the docker job.
   sonar:
@@ -60,9 +52,9 @@ jobs:
 
   # Runs only after all tests pass.
   # Pull requests: build the images to check the Dockerfiles (nothing is pushed).
-  # Push to main:  build and push rag1b/rpw-*:<short sha> to Docker Hub; CD deploys that tag.
+  # Push to main:  build and push rag1b/rpw-*:<short sha> to Docker Hub.
   docker:
-    needs: [backend, frontend, manifests, sonar]
+    needs: [backend, frontend, sonar]
     runs-on: ubuntu-latest
     env:
       BACKEND_IMAGE: rag1b/rpw-backend
@@ -90,3 +82,38 @@ jobs:
         run: |
           docker push $BACKEND_IMAGE:$TAG
           docker push $FRONTEND_IMAGE:$TAG
+
+  # Push to main only: write the new image tag into the GitOps repo.
+  # Argo CD watches that repo and deploys the change. CI never touches the cluster.
+  update-gitops:
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: gitops   # one tag update at a time, so pushes don't collide
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Byttie/Result-Publishing-Gitops
+          ref: main
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}   # deploy key with write access
+
+      - name: Set new image tag
+        working-directory: k8s
+        run: |
+          TAG=${GITHUB_SHA::7}
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          kustomize edit set image \
+            backend=rag1b/rpw-backend:$TAG \
+            frontend=rag1b/rpw-frontend:$TAG
+          git diff
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Tag $TAG is already set, nothing to commit."
+            exit 0
+          fi
+          git commit -am "deploy $TAG (${GITHUB_REPOSITORY}@${GITHUB_SHA})"
+          git push origin main
